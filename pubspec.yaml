@@ -1,0 +1,11 @@
+name: data_efficiency_sdk
+description: Data optimization, caching and offline queue primitives for Dart and Flutter applications.
+version: 0.1.0
+publish_to: none
+environment:
+  sdk: '>=3.6.0 <4.0.0'
+dependencies:
+  image: ^4.5.0
+  archive: ^4.0.0
+dev_dependencies:
+  test: ^1.29.0
