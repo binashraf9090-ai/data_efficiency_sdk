@@ -1,19 +1,21 @@
 # Data Efficiency SDK
 
-ডেভেলপার ও সফটওয়্যার টিমের জন্য একটি Dart SDK-এর প্রথম সংস্করণ। নির্বাচিত ছবি ও JSON ছোট করা, একই ডাটা পুনরায় লোড কমানো এবং অফলাইন কাজের সিঙ্ক পরিচালনায় এটি ব্যবহার করা যায়।
+[বাংলা সংস্করণ](README.bn.md)
 
-## কী আছে
+A Dart SDK for reducing data transfer and supporting offline workflows in Dart and Flutter applications. It provides image optimization, JSON compression, caching, and a persistent queue for host-managed synchronization.
 
-- JPEG ও PNG অপটিমাইজেশন। PNG-এর স্বচ্ছতা রাখা হয়। ছোট ফল না পেলে বা ছবি পড়া না গেলে মূল ফাইল ফেরত দেয়।
-- JSON-এর জন্য lossless gzip বা সাধারণ UTF-8 payload।
-- মেমোরিতে TTL cache, সীমিত সংখ্যক এন্ট্রি এবং একই সময়ের একই অনুরোধ একবার লোড করার ব্যবস্থা।
-- `dart:io` পরিবেশে ফাইলভিত্তিক byte cache ও অফলাইন কিউ।
-- কিউতে পুনরায় চেষ্টা, ক্রমবর্ধমান অপেক্ষা এবং ব্যর্থ কাজ আবার চালানোর ব্যবস্থা।
-- সংযোগের অবস্থা অনুযায়ী ছবির সেটিংস এবং স্থানীয় মেট্রিক।
+## Features
 
-## চালানো
+- `ImageOptimizer` resizes and re-encodes JPEG and PNG images when the result is smaller. PNG transparency is retained. Unsupported or unreadable inputs are returned unchanged.
+- `optimizeImageInWorker` runs image processing in a native Dart isolate.
+- `TtlCache` provides bounded in-memory caching, expiration, least-recently-used eviction, and coalescing of concurrent loads for the same key.
+- `JsonPayloadCodec` encodes JSON as gzip when it is smaller than UTF-8 JSON. The receiver must support the selected encoding.
+- `OfflineQueue` stores pending operations, supports retries with exponential backoff, and exposes failure details for inspection.
+- `FileQueueStore` and `FileByteCache` provide file-backed persistence in Dart IO environments.
 
-Dart SDK দিয়ে প্রজেক্ট ফোল্ডারে চালান।
+## Getting started
+
+Use a Dart SDK compatible with the lockfile. The current development lockfile requires Dart 3.11 or later.
 
 ```sh
 dart pub get
@@ -22,7 +24,7 @@ dart test
 dart run example/main.dart
 ```
 
-অন্য Dart বা Flutter প্রজেক্টে স্থানীয় path dependency হিসেবে এই ফোল্ডার যুক্ত করা যায়।
+To use the package from another Dart or Flutter project, add a path dependency to its `pubspec.yaml`.
 
 ```yaml
 dependencies:
@@ -30,40 +32,22 @@ dependencies:
     path: /path/to/data_efficiency_sdk
 ```
 
-## ব্যবহার
+Replace the example path with the location of the package on your machine.
+
+## Image optimization
 
 ```dart
-import 'package:data_efficiency_sdk/data_efficiency_sdk.dart';
-
-final metrics = EfficiencyMetrics();
-final cache = TtlCache<String, String>(metrics: metrics);
-
-Future<String> getCatalog(Future<String> Function() fetch) =>
-    cache.getOrLoad('catalog:public:v1', fetch);
-```
-
-ক্যাশের key-তে অ্যাকাউন্ট, ভাষা, সংস্করণসহ ফল বদলে দেয় এমন সব তথ্য রাখুন। লগআউট হলে সংশ্লিষ্ট ক্যাশ মুছুন।
-
-```dart
-final result = ImageOptimizer(maxWidth: 1280, maxHeight: 1280)
-    .optimize(imageBytes);
-// result.bytes এবং result.mimeType ব্যবহার করুন।
-```
-
-ছবি প্রসেসিংয়ের `optimize` synchronous। Flutter UI thread-এ বড় ছবি সরাসরি প্রসেস করলে UI আটকে যেতে পারে। Native প্ল্যাটফর্মে নিচের helper ব্যবহার করা যায়। JSON gzip পাঠানোর আগে গ্রহণকারী সার্ভারকে সেই encoding সমর্থন করতে হবে। SDK নিজে HTTP অনুরোধ পাঠায় না।
-
-Native Dart/Flutter-এ আলাদা isolate-এর উদাহরণ
-
-```dart
-import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:data_efficiency_sdk/data_efficiency_sdk.dart';
 
-Future<MediaResult> optimizeInWorker(Uint8List bytes) =>
-    Isolate.run(() => ImageOptimizer().optimize(bytes));
+MediaResult optimizeImage(Uint8List bytes) =>
+    ImageOptimizer(maxWidth: 1280, maxHeight: 1280, jpegQuality: 78)
+        .optimize(bytes, mimeType: 'image/jpeg');
 ```
 
-প্যাকেজে সরাসরি helper-ও আছে
+Use the returned `bytes` and `mimeType` together. The original bytes are returned if re-encoding does not reduce the size or processing fails. JPEG re-encoding can affect visual quality.
+
+For native Flutter applications, use the worker helper to avoid blocking the UI isolate.
 
 ```dart
 final result = await optimizeImageInWorker(
@@ -72,39 +56,93 @@ final result = await optimizeImageInWorker(
   maxHeight: 1280,
   mimeType: 'image/jpeg',
 );
-// result.bytes এবং result.mimeType ব্যবহার করুন।
 ```
 
-Worker-এর metrics মূল isolate-এর metrics থেকে আলাদা। Helper native Dart/Flutter-এ isolate চালায়। Web-এ এটি `UnsupportedError` দেয়। Flutter Web-এ `compute` একই event loop-এ চলতে পারে। সেখানে সত্যিকারের parallel কাজের জন্য Web Worker আলাদাভাবে যুক্ত করতে হবে।
+The helper uses a separate isolate on native platforms. Its metrics are not shared with the calling isolate. On Web its future completes with an `UnsupportedError`; a separately integrated Web Worker is needed for parallel processing.
+
+## TTL cache
+
+```dart
+import 'package:data_efficiency_sdk/data_efficiency_sdk.dart';
+
+final cache = TtlCache<String, String>(
+  maxEntries: 128,
+  ttl: const Duration(minutes: 5),
+);
+
+Future<String> getCatalog(Future<String> Function() fetch) =>
+    cache.getOrLoad('catalog:public:v1', fetch);
+
+void refreshCatalog() => cache.invalidate('catalog:public:v1');
+```
+
+Include all inputs that affect a result in the cache key, such as account scope, language, and version. Invalidate affected entries when data changes. Values should be treated as immutable.
+
+## Gzip JSON
+
+```dart
+const codec = JsonPayloadCodec();
+final encoded = codec.encode({'items': ['apple', 'pear']});
+final decoded = codec.decode(encoded);
+print(encoded.encoding); // gzip or identity
+```
+
+When transmitting a payload, communicate its encoding to the receiver. Only send gzip request bodies to services that support them. `example/http_interceptor.dart` demonstrates a native HTTP wrapper with gzip negotiation and cache invalidation.
+
+## Offline queue
 
 ```dart
 import 'dart:io';
 import 'package:data_efficiency_sdk/data_efficiency_sdk.dart';
 import 'package:data_efficiency_sdk/data_efficiency_io.dart';
 
-final queue = OfflineQueue(store: FileQueueStore(File('app-data/queue.json')));
-await queue.enqueue(id: 'draft-unique-id', type: 'draft', payload: {'text': 'Hello'});
-await queue.drain((item) async {
-  // এখানে অ্যাপের নিজস্ব সার্ভারে পাঠান। ব্যর্থ হলে exception দিন।
-});
+final queue = OfflineQueue(
+  store: FileQueueStore(File('app-data/queue.json')),
+);
+
+// In an async function:
+await queue.enqueue(
+  id: 'draft-unique-id',
+  type: 'draft',
+  payload: {'text': 'Hello'},
+);
+
+for (final item in await queue.list()) {
+  print('${item.id}: ${item.lastError}, next: ${item.nextRetryAt}');
+}
 ```
 
-হোস্ট অ্যাপ নেট ফিরে এলে এবং পরবর্তী retry সময়ে `drain` চালাবে। একই কাজ আবার পৌঁছাতে পারে, বিশেষ করে পাঠানোর পর অ্যাপ বন্ধ হয়ে গেলে। সার্ভারে একই ID-র পুনরাবৃত্তি সামলাতে হবে। পেমেন্ট বা স্টক নিশ্চিত করার সিদ্ধান্ত সার্ভারের। `list` দিয়ে অবস্থা এবং `retryFailed` দিয়ে ব্যর্থ কাজ পুনরায় চালানোর সুযোগ আছে।
+The host application calls `drain` when connectivity returns and when retries are due. Its send callback must throw on failure. Use `isRetryable` to classify permanent failures, and `retryFailed` to manually reset a failed item.
 
-`drain`-এ ঐচ্ছিক `isRetryable` দিয়ে স্থায়ী ব্যর্থতা চিহ্নিত করা যায়। একই instance-এ queued ID পুনরায় যোগ করলে `false` আসে। সফলভাবে পাঠানো ID পরে আবার যোগ করা যায়। দীর্ঘমেয়াদি deduplication হোস্ট সার্ভারের দায়িত্ব।
+`OfflineQueue` rejects duplicate IDs while they are queued. Delivery can repeat, so the receiving application must handle repeated IDs idempotently. A successfully delivered ID can be enqueued again. The queue does not guarantee exactly-once delivery.
 
-`await queue.list()` থেকে প্রতিটি `QueueItem`-এর `lastError`, `attempts`, `failed` ও `nextRetryAt` দেখা যায়। নতুন বা চূড়ান্তভাবে ব্যর্থ আইটেমের `nextRetryAt` null। পুরোনো ফাইলেও নতুন ক্ষেত্র ছাড়া পড়া যায়। Error text-এ অ্যাপের তথ্য থাকতে পারে, তাই লগ বা রিপোর্টে পাঠানোর আগে হোস্ট অ্যাপ তা পর্যালোচনা করবে।
+`lastError` records the most recent delivery error. `nextRetryAt` is null for new items and terminal failures. Error text may contain application data; consider its contents before including it in logs.
 
-`example/http_interceptor.dart`-এ native HTTP wrapper-এর উদাহরণ আছে। GET-এ gzip চাওয়া হয়, সার্ভারের encoding অনুযায়ী JSON পড়া হয়। POST-এ `supportsGzipRequests: true` দিলে সার্ভার সমর্থন করলে gzip body পাঠানো যায়। সফল POST-এর পর দেওয়া URI-গুলোর ক্যাশ invalidation হয়। `scope`-এ অ্যাকাউন্টসহ ফল বদলে দেয় এমন তথ্য দিন।
+## File persistence and recovery
 
-ফাইল স্টোর একই ডিরেক্টরিতে temporary file লিখে rename করে এবং আগের snapshot `.bak`-এ রাখে। নষ্ট ফাইলের কপি `.corrupt-…` নামে রাখা হয়। বৈধ backup থাকলে সেটি ফিরিয়ে আনা হয়। এতে আগের কিছু কাজ আবার দেখা দিতে পারে। ক্যাশে backup না থাকলে খালি ক্যাশ দিয়ে শুরু হয়। কিউয়ে বৈধ backup না থাকলে exception আসে। ফাইল পরীক্ষা করে প্রয়োজন হলে `FileQueueStore.resetCorruptFile()` দিয়ে স্পষ্টভাবে খালি করতে হয়। এতে অপেক্ষমাণ কাজ হারাতে পারে। Rename-এর নিশ্চয়তা ফাইলসিস্টেমের ওপর নির্ভর করে।
+File stores write a temporary file in the same directory and rename it into place. The previous snapshot is retained as `.bak`. When the primary file is corrupt, a valid backup is restored and the original is copied to a `.corrupt-…` file.
 
-## সীমা ও পরবর্তী কাজ
+If no valid backup exists, the byte cache can start empty. The queue reports an error instead of silently discarding pending work. `FileQueueStore.resetCorruptFile()` explicitly resets a corrupt queue after preserving its file and can lose pending work.
 
-মূল লাইব্রেরিতে `dart:io` নেই। ফাইল স্টোর কেবল IO পরিবেশের জন্য। Web-এ স্থায়ী স্টোরেজের জন্য `QueueStore`-এর আলাদা implementation লাগবে। ফাইল স্টোর ও ফাইল ক্যাশ ছোট পাইলটের জন্য, একসঙ্গে একটিমাত্র instance/process ব্যবহার করুন। বড় ডাটার জন্য database-backed store উপযুক্ত। ক্যাশে কী রাখা হবে ও কত দিন রাখা হবে তা হোস্ট অ্যাপ নির্ধারণ করবে।
+Restoring an older snapshot may replay previously delivered items or omit newer ones. Rename and durability guarantees depend on the filesystem.
 
-এটি single-process pilot-এর জন্য। একাধিক process বা store instance একই ফাইল একসঙ্গে ব্যবহার করা সমর্থিত নয়। ডেস্কটপ ও মোবাইলের প্ল্যাটফর্মভিত্তিক পরীক্ষা, Web স্টোর, অডিও/ভিডিও, পূর্ণ সার্ভার ইন্টিগ্রেশন, ড্যাশবোর্ড ও বাস্তব নেটওয়ার্ক বেঞ্চমার্ক বাকি।
+## Limitations and benchmarks
 
-ছবিতে আনুমানিক ২৭–৪০% সাশ্রয় একটি পরীক্ষার লক্ষ্য হিসেবে ধরুন। পাঁচটি 1280×720 JPG নমুনায় ২৮.২–২৯.৮% কমেছে। ছবির মান ও উৎসভেদে ফল বদলাবে। `tool/bench_json.dart`-এর পুনরাবৃত্তিমূলক ৫০০ আইটেমের JSON-এ ৯৩.৯% কমেছিল। অন্য JSON-এ এত সাশ্রয় নাও হতে পারে। এগুলো নির্দিষ্ট নমুনার ফল, নিশ্চয়তা নেই।
+- File stores are intended for a single-process pilot. Do not share a file between concurrent store instances or processes. Large workloads may require a database-backed implementation.
+- The file APIs require `dart:io`. Web applications need a separate persistent `QueueStore` implementation.
+- The SDK does not automatically detect connectivity, schedule background work, or send HTTP requests. The host application owns those responsibilities.
+- Image savings depend on the source and quality settings. Five 1280 × 720 JPEG samples yielded approximately 28.2–29.8% savings. A 27–40% range is a test target, not a guarantee.
+- The repetitive 500-item JSON in `tool/bench_json.dart` achieved 93.9% savings. Other payloads may compress much less.
+- Platform-specific testing, real-network benchmarks, audio/video support, and a team dashboard remain future work.
 
-এই পাবলিক কোর MIT লাইসেন্সে প্রকাশযোগ্য। শর্তের জন্য `LICENSE` দেখুন। ভবিষ্যতের আলাদা proprietary Pro সেবা বা কোডের লাইসেন্স আলাদাভাবে নির্ধারণ করা যাবে। প্রকাশের আগে copyright attribution, প্যাকেজের নাম ও প্রকাশনার সেটিংস যাচাই করুন। বর্তমানে `publish_to: none` দেওয়া আছে।
+Run the sample benchmarks with
+
+```sh
+dart run tool/bench_json.dart
+dart run tool/bench_queue.dart
+```
+
+## License
+
+The public core is available under the [MIT License](LICENSE). Separately developed proprietary services may have their own terms. The package currently has `publish_to: none` in `pubspec.yaml`.
+
