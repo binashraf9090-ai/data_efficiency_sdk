@@ -34,6 +34,15 @@ dependencies:
 
 Replace the example path with the location of the package on your machine.
 
+Or add it directly from GitHub without cloning:
+
+```yaml
+dependencies:
+  data_efficiency_sdk:
+    git:
+      url: [https://github.com/binashraf9090-ai/data_efficiency_sdk.git](https://github.com/binashraf9090-ai/data_efficiency_sdk.git)
+      ref: v0.1.0
+```
 ## Image optimization
 
 ```dart
